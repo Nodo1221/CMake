@@ -1,0 +1,115 @@
+cmake_minimum_required(VERSION 3.10)
+project(projekt_logger LANGUAGES CXX)
+
+# ----- Force colours in this bitch -----
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fdiagnostics-color=always)
+endif()
+
+# ----- Set CMake variables to user options -----
+# Modifiable via -DDEBUG_MODE=ON
+# Used to provide build time configuration
+option(COMPILATION_ISSUE "Enable artificial compilation issue (for testing)" OFF)
+option(DEBUG_MODE "Enable debug logging code" OFF)
+
+# ----- Don't build in project dir -----
+set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
+set(CMAKE_DISABLE_SOURCE_CHANGES ON)
+
+if("${CMAKE_SOURCE_DIR}" STREQUAL "${CMAKE_BINARY_DIR}")
+    message(SEND_ERROR "Don't build in project dir!")
+endif()
+
+# ----- C++ options  -----
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)  # No GNU extensions
+
+# ----- Set build type -----
+# Applies g++ flags: CMAKE_CXX_FLAGS_DEBUG or CMAKE_CXX_FLAGS_RELEASE
+# Can be overwritten by -DCMAKE_BUILD_TYPE on cmake config
+set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type")
+
+# ----- Base g++ flags -----
+set(CMAKE_CXX_FLAGS_DEBUG "-Wall -Wextra -pedantic -g")
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -Wall")
+
+# ----- Project structure -----
+# Sets local variables: INCLUDE_DIR for .h files, SOURCE_DIR for .cpp
+set(INCLUDE_DIR "${PROJECT_SOURCE_DIR}/include")
+set(SOURCE_DIR "${PROJECT_SOURCE_DIR}/src")
+
+# ----- So you don't have to #include <include/sth.h>; affects all targets after this -----
+include_directories("${INCLUDE_DIR}")
+
+# Collect all cpp files from SOURCE_DIR; set SOURCES var to all the cpp files
+file(GLOB SOURCES "${SOURCE_DIR}/*.cpp")
+
+# ----- Creating exec -----
+add_executable(${PROJECT_NAME}
+    Main.cpp
+    ${SOURCES} # Add all other .cpp files in SOURCES
+)
+
+# ----- Static libs -----
+# to add an external, compiled lib:
+# target_include_directories(myprog PRIVATE /path/to/include)
+# target_link_libraries(myprog PRIVATE /path/to/libfoo.a)
+
+# logger/
+add_library(logger STATIC logger/Logger.cpp)
+target_include_directories(logger PUBLIC "logger/") # PUBLIC -- target and things that depend on it
+
+# logbuffer/
+add_library(logbuffer STATIC "logbuffer/LogBuffer.cpp")
+target_include_directories(logbuffer PUBLIC "logbuffer/")
+
+# loganalyzer/ (alt with file)
+file(GLOB LOGANALYZER_SOURCES "loganalyzer/*.cpp")
+add_library(loganalyzer STATIC ${LOGANALYZER_SOURCES})
+target_include_directories(loganalyzer PUBLIC "loganalyzer/")
+
+# ----- Link libraries (necessary unlike includes) -----
+# If loganalyzer needs logger:
+target_link_libraries(loganalyzer PRIVATE logbuffer)
+
+# If logger needs logbuffer and loganalyzer:
+target_link_libraries(logger PRIVATE logbuffer loganalyzer)
+
+# This allows for project to be able to link
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    logger
+    logbuffer
+    loganalyzer
+)
+
+# ----- END of lib section -----
+
+# ----- Compiler flags -----
+target_compile_options(${PROJECT_NAME} PRIVATE
+    # place extra g++ flags here
+
+    $<$<CONFIG:Debug>:-DDEBUG_BUILD=1> # Adds #DEFINEs depending on CONFIG
+    $<$<CONFIG:Release>:-DNDEBUG>
+)
+
+# ----- Add more #DEFINEs, with PATH substitution -----
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    PROJECTPATH="${PROJECT_SOURCE_DIR}"
+)
+# In source code:
+# std::cout << "Project root: " << PROJECTPATH << "\n";
+
+# ----- Conditional #DEFINEs -----
+if(COMPILATION_ISSUE)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE COMPILATION_ISSUE=1)
+endif()
+
+if(DEBUG_MODE)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DEBUG_MODE=1)
+endif()
+
+# Build with
+#   cmake -G Ninja -B build && cmake --build build
+#   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+#   cmake --build . --target clean to clean
